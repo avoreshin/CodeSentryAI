@@ -60,29 +60,49 @@ ${code}
       { role: 'user', content: userPrompt },
     ]);
 
-    try {
-      // Try to parse JSON from response
-      const jsonMatch = response.content.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]);
-        return AnalyzeCodeOutputSchema.parse(parsed);
-      }
+    // Strip markdown code fences if present (```json ... ```)
+    const stripped = response.content
+      .replace(/^```[\w]*\n?/m, '')
+      .replace(/```\s*$/m, '')
+      .trim();
 
-      // Fallback: create structured response from text
-      return {
-        rootCause: response.content.split('\n')[0] || 'Unknown issue',
-        problematicLines: [],
-        suggestedFix: response.content,
-        confidence: 0.7,
-      };
-    } catch (error) {
-      // If parsing fails, return a basic response
-      return {
-        rootCause: 'Failed to parse LLM response',
-        problematicLines: [],
-        suggestedFix: response.content,
-        confidence: 0.5,
-      };
+    // Find outermost JSON object
+    const jsonMatch = stripped.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      try {
+        const parsed = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+
+        // Normalise confidence: GigaChat sometimes returns 0–100 scale
+        let confidence = Number(parsed.confidence ?? 0.7);
+        if (confidence > 1) confidence = confidence / 100;
+        confidence = Math.min(1, Math.max(0, confidence));
+
+        // Ensure problematicLines is an array of numbers
+        let problematicLines: number[] = [];
+        if (Array.isArray(parsed.problematicLines)) {
+          problematicLines = parsed.problematicLines
+            .map((v: unknown) => Number(v))
+            .filter((v: number) => !isNaN(v));
+        }
+
+        return AnalyzeCodeOutputSchema.parse({
+          rootCause: String(parsed.rootCause ?? 'Unknown issue'),
+          problematicLines,
+          suggestedFix: String(parsed.suggestedFix ?? ''),
+          confidence,
+        });
+      } catch {
+        // JSON found but malformed — fall through to text fallback
+      }
     }
+
+    // Text fallback: first non-empty line as rootCause
+    const lines = stripped.split('\n').filter(l => l.trim().length > 5);
+    return {
+      rootCause: lines[0] ?? 'Unknown issue',
+      problematicLines: [],
+      suggestedFix: stripped,
+      confidence: 0.5,
+    };
   },
 });
