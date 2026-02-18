@@ -15,9 +15,30 @@ services:
     volumes:
       - ./logs:/app/logs
     restart: unless-stopped
+    depends_on:
+      - postgres
+    networks:
+      - codesentry-network
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: codesentry-postgres
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=code_search
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
     networks:
       - codesentry-network
 
 networks:
   codesentry-network:
     driver: bridge
+
+volumes:
+  postgres-data:
+    driver: local
